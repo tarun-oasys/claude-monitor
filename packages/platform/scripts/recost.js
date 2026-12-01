@@ -14,7 +14,7 @@ const update = db.prepare('UPDATE spans SET cost_usd = ?, priced = ? WHERE span_
 
 let changed = 0;
 db.transaction(() => {
-  for (const row of select.iterate()) {
+  for (const row of select.all()) {
     const { cost, priced } = computeCost(pricing, row);
     update.run(cost, priced ? 1 : 0, row.span_id);
     changed += 1;
