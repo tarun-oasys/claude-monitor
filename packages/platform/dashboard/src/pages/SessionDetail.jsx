@@ -82,6 +82,7 @@ function Waterfall({ title, turn, rows }) {
                 />
               </div>
               <div className="wf-meta" title={detail}>{duration(r.duration_ms)} {detail && <span className="muted">· {detail}</span>}</div>
+              {r.attributes.reply && <p className="reply">{r.attributes.reply}</p>}
             </div>
           );
         })}

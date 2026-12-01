@@ -29,6 +29,23 @@ function usageOf(u) {
 }
 const maxUsage = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, Math.max(a[k], b[k])]));
 
+const MAX_TEXT = 4000;
+const SECRET_PATTERNS = [
+  /Bearer\s+[A-Za-z0-9._~+/-]+=*/g,
+  /sk-[A-Za-z0-9_-]{10,}/g,
+  /(api[_-]?key|token|secret|password|passwd|authorization)(["'\s]*[=:]["'\s]*)[^\s"']+/gi,
+];
+function redact(text) {
+  let out = text;
+  for (const re of SECRET_PATTERNS) out = out.replace(re, (m, k, sep) => (typeof k === 'string' ? `${k}${sep}[REDACTED]` : '[REDACTED]'));
+  return out.length > MAX_TEXT ? `${out.slice(0, MAX_TEXT)}…` : out;
+}
+function textOf(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter((b) => b.type === 'text' && b.text).map((b) => b.text).join('\n');
+}
+
 function isPrompt(e) {
   if (e.type !== 'user' || e.isSidechain || e.isMeta || !e.message) return false;
   const c = e.message.content;
@@ -72,7 +89,7 @@ export function parseTranscriptFile(file, { cutoff, user }) {
     max = Math.max(max, t);
 
     if (isPrompt(e)) {
-      turn = { id: hash(16, sid, 'turn', e.promptId || e.uuid), index: turns.length + 1, start: t, end: t };
+      turn = { id: hash(16, sid, 'turn', e.promptId || e.uuid), index: turns.length + 1, start: t, end: t, prompt: textOf(e.message.content) };
       turns.push(turn);
     } else if (turn) {
       turn.end = Math.max(turn.end, t);
@@ -84,11 +101,13 @@ export function parseTranscriptFile(file, { cutoff, user }) {
       const id = msg.id || e.requestId || e.uuid;
       const usage = usageOf(msg.usage);
       const g = llm.get(id);
+      const text = textOf(msg.content);
       if (g) {
+        if (text) g.text = g.text ? `${g.text}\n${text}` : text;
         g.usage = maxUsage(g.usage, usage);
         g.end = Math.max(g.end, t);
       } else {
-        llm.set(id, { id, model: msg.model, start: prevTs !== null && prevTs <= t ? prevTs : t, end: t, usage, parent, sidechain: Boolean(e.isSidechain) });
+        llm.set(id, { id, model: msg.model, start: prevTs !== null && prevTs <= t ? prevTs : t, end: t, usage, parent, text, sidechain: Boolean(e.isSidechain) });
       }
     }
     if (e.type === 'assistant' && msg && Array.isArray(msg.content)) {
@@ -111,15 +130,16 @@ export function parseTranscriptFile(file, { cutoff, user }) {
     { ...common, span_id: sessionSpanId, parent_span_id: null, op: 'session', name: `session ${project}`, status: 'ok', start_ts: min, end_ts: max, attributes: { source: 'transcript' } },
   ];
   for (const t of turns) {
-    spans.push({ ...common, span_id: t.id, parent_span_id: sessionSpanId, op: 'turn', name: `turn ${t.index}`, status: 'ok', start_ts: t.start, end_ts: t.end, attributes: { source: 'transcript' } });
+    spans.push({ ...common, span_id: t.id, parent_span_id: sessionSpanId, op: 'turn', name: `turn ${t.index}`, status: 'ok', start_ts: t.start, end_ts: t.end, attributes: { source: 'transcript', ...(t.prompt ? { prompt: redact(t.prompt) } : {}) } });
   }
   for (const g of llm.values()) {
-    const reported = costState && costState[g.model] && costState[g.model].costUSD;
+    // Claude Code reports $0 for models it has no price for; treat that as missing so pricing.json applies.
+    const reported = (costState && costState[g.model] && costState[g.model].costUSD) || undefined;
     spans.push({
       ...common, span_id: hash(16, sid, 'llm', g.id), parent_span_id: g.parent, op: 'llm', name: g.model, status: 'ok', model: g.model,
       start_ts: g.start, end_ts: g.end, ...g.usage,
       ...(reported !== undefined ? { cost_usd: (reported * weight(g.usage)) / sums[g.model] } : {}),
-      attributes: { source: 'transcript', cost_source: reported !== undefined ? 'reported' : 'computed', ...(g.sidechain ? { sidechain: true } : {}) },
+      attributes: { source: 'transcript', cost_source: reported !== undefined ? 'reported' : 'computed', ...(g.text ? { reply: redact(g.text) } : {}), ...(g.sidechain ? { sidechain: true } : {}) },
     });
   }
   for (const t of tools) {

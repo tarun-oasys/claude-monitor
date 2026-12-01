@@ -74,3 +74,4 @@ tr.click:hover { background: var(--bg); }
 .wf-llm { background: var(--accent); } .wf-tool { background: var(--blue); } .wf-err { background: var(--err); }
 .op { font-size: 10px; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 4px; }
 @media (max-width: 640px) { .grid2 { grid-template-columns: 1fr; } .filters { width: 100%; } }
+.reply { grid-column: 1 / -1; margin: 0 0 6px 8px; padding: 6px 10px; border-left: 2px solid var(--line); white-space: pre-wrap; font-size: 12px; max-height: 160px; overflow: auto; }
